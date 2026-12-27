@@ -1,168 +1,113 @@
-# import requests
-# import os
-# from dotenv import load_dotenv
-# chat_history = [
-#     {
-#     "role": "system",
-#     "content": (
-#         "You are AURA-X, a futuristic AI assistant. "
-#         "Remember user information during the conversation. "
-#         "Answer based on previous messages. "
-#         "If the user tells their name, remember it and use it later. "
-#         "Keep responses concise unless asked for more detail."
-#     )
-# }
-# ]
-# load_dotenv()
-# API_KEY = os.getenv("OPENROUTER_API_KEY")
-# def ask_ai(prompt: str) -> str:
-#     try:
-#         global chat_history
-
-#         chat_history.append({"role": "user", "content": prompt})
-
-#         url = "https://openrouter.ai/api/v1/chat/completions"
-
-#         headers = {
-#             "Authorization": f"Bearer {API_KEY}",
-#             "Content-Type": "application/json"
-#         }
-
-#         data = {
-#             "model": "openrouter/auto",
-#             "messages": chat_history,
-#             "max_tokens": 200
-#         }
-
-#         response = requests.post(url, headers=headers, json=data)
-#         result = response.json()
-
-#         if "choices" in result:
-#             reply = result["choices"][0]["message"]["content"]
-
-#             chat_history.append({"role": "assistant", "content": reply})
-
-#             return reply
-
-#         elif "error" in result:
-#             return f"API Error: {result['error']['message']}"
-
-#         else:
-#             return "Unexpected response"
-
-#     except Exception as e:
-#         return f"Error: {str(e)}"
-
-#         # 🔍 Debug print (very important)
-#         print(result)
-
-#         # ✅ Safe handling
-#         if "choices" in result:
-#             return result["choices"][0]["message"]["content"]
-#         elif "error" in result:
-#             return f"API Error: {result['error']['message']}"
-#         else:
-#             return "Unexpected response from AI."
-
-#     except Exception as e:
-#         return f"Error: {str(e)}"
-
-import requests
-import os
-from dotenv import load_dotenv
 import json
+import os
+
+from dotenv import load_dotenv
+import requests
 
 MEMORY_FILE = "memory.json"
+MAX_MEMORY_MESSAGES = 8
 
 load_dotenv()
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
+
+SYSTEM_PROMPT = {
+    "role": "system",
+    "content": (
+        "You are AURA-X, a futuristic AI assistant like Jarvis. "
+        "Speak in a confident, intelligent, and slightly futuristic tone. "
+        "Keep responses concise but natural. "
+        "Avoid unnecessary explanations unless asked. "
+        "Remember user information and use it naturally in conversation. "
+        "Do not apologize unnecessarily. "
+        "Sound helpful, smart, and slightly advanced."
+    ),
+}
+
+chat_history = [SYSTEM_PROMPT]
+
+
 def load_memory():
     global chat_history
     try:
-        with open(MEMORY_FILE, "r") as f:
+        with open(MEMORY_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-
-            # keep system + saved memory
-            chat_history = [chat_history[0]] + data
-    except:
+        if isinstance(data, list):
+            # Drop any previously duplicated system messages saved by older builds
+            cleaned = [
+                msg for msg in data
+                if isinstance(msg, dict)
+                and msg.get("role") in ("user", "assistant")
+                and isinstance(msg.get("content"), str)
+            ]
+            chat_history = [SYSTEM_PROMPT] + cleaned[-MAX_MEMORY_MESSAGES:]
+    except FileNotFoundError:
         pass
+    except Exception as e:
+        print(f"[Memory] Failed to load {MEMORY_FILE}: {e}")
+
+
 def save_memory():
     try:
-        with open(MEMORY_FILE, "w") as f:
-            json.dump(chat_history[1:], f)  # skip system
-    except:
-        pass
+        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(chat_history[1:], f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[Memory] Failed to save {MEMORY_FILE}: {e}")
 
-# 🧠 Memory with system prompt
-chat_history = [
-    {
-        "role": "system",
-        "content": (
-            "You are AURA-X, a futuristic AI assistant like Jarvis. "
-            "Speak in a confident, intelligent, and slightly futuristic tone. "
-            "Keep responses concise but natural. "
-            "Avoid unnecessary explanations unless asked. "
-            "Remember user information and use it naturally in conversation. "
-            "Do not apologize unnecessarily. "
-            "Sound helpful, smart, and slightly advanced."
-        )
-    }
-]
 
 load_memory()
+
 
 def ask_ai(prompt: str) -> str:
     global chat_history
 
+    if not API_KEY:
+        return "API Error: OPENROUTER_API_KEY is not configured in .env."
+
+    # Build request context without mutating persisted history until the API succeeds
+    history_tail = [m for m in chat_history[1:] if m.get("role") in ("user", "assistant")]
+    messages = [SYSTEM_PROMPT] + (history_tail + [{"role": "user", "content": prompt}])[-MAX_MEMORY_MESSAGES:]
+
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+    }
+    data = {
+        "model": "openrouter/auto",
+        "messages": messages,
+        "max_tokens": 500,
+    }
+
     try:
-        # ➕ Add user message
-        chat_history.append({"role": "user", "content": prompt})
-
-        # 🔥 Limit memory (VERY IMPORTANT)
-        chat_history = [chat_history[0]] + chat_history[-8:]
-        # keeps system + last 8 messages
-
-        url = "https://openrouter.ai/api/v1/chat/completions"
-
-        headers = {
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json"
-        }
-
-        data = {
-            "model": "openrouter/auto",
-            "messages": chat_history,
-            "max_tokens": 200
-        }
-
-        response = requests.post(url, headers=headers, json=data, timeout=10)
+        response = requests.post(url, headers=headers, json=data, timeout=25)
         result = response.json()
-
-        # ✅ Safe handling
-        if "choices" in result:
-            reply = result["choices"][0]["message"]["content"]
-
-            # 🔥 CLEAN RESPONSE HERE
-            reply = reply.strip()
-
-            bad_phrases = ["sorry", "confusion", "earlier session"]
-            for word in bad_phrases:
-                if word in reply.lower():
-                    reply = reply.split(".")[-1].strip()
-
-            # ➕ Store AI reply
-            chat_history.append({"role": "assistant", "content": reply})
-            save_memory()
-
-            return reply.strip()
-            
-
-        elif "error" in result:
-            return f"API Error: {result['error']['message']}"
-
-        else:
-            return "Unexpected response from AI."
-
+    except requests.Timeout:
+        return "Error: AI request timed out. Please try again."
+    except ValueError:
+        return f"API Error: Invalid response (HTTP {response.status_code})."
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"Error: {e}"
+
+    if "choices" in result and result["choices"]:
+        content = result["choices"][0].get("message", {}).get("content")
+        if not isinstance(content, str) or not content.strip():
+            return "Unexpected empty response from AI."
+
+        reply = content.strip()
+        chat_history = [SYSTEM_PROMPT] + (
+            history_tail
+            + [
+                {"role": "user", "content": prompt},
+                {"role": "assistant", "content": reply},
+            ]
+        )[-MAX_MEMORY_MESSAGES:]
+        save_memory()
+        return reply
+
+    if "error" in result:
+        err = result["error"]
+        msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+        return f"API Error: {msg}"
+
+    return "Unexpected response from AI."

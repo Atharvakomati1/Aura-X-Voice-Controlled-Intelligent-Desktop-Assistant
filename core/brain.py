@@ -1,208 +1,39 @@
-# import webbrowser
-# import os
-# import subprocess
-# from services.ai_service import ask_ai
-# from core.app_control import open_app
-
-# last_opened_app= None
-# awaiting_song=False
-
-# def is_detailed_request(command):
-#     keywords = ["explain", "detail", "in depth", "deep"]
-#     return any(word in command.lower() for word in keywords)
-
-# # def process_command(command):
-# #     command = command.lower()
-
-# #     # 🔥 SYSTEM COMMANDS
-# #     if "open youtube" in command:
-# #         webbrowser.open("https://youtube.com")
-# #         return "Opening YouTube"
-
-# #     elif "open google" in command:
-# #         webbrowser.open("https://google.com")
-# #         return "Opening Google"
-
-# #     elif "open github" in command:
-# #         webbrowser.open("https://github.com")
-# #         return "Opening GitHub"
-
-# #     elif "open notepad" in command:
-# #         os.system("notepad")
-# #         return "Opening Notepad"
-
-# #     elif "time" in command:
-# #         from datetime import datetime
-# #         return f"The time is {datetime.now().strftime('%I:%M %p')}"
-
-# #     if is_detailed_request(command):
-# #         return ask_ai(command + " Give a detailed explanation.")
-# #     else:
-# #         return ask_ai(command)
-
-
-
-# import webbrowser
-
-# def handle_search(command):
-    
-    
-
-#     command = command.lower()
-
-#     if "search" in command:
-#         query = command.replace("search", "").strip()
-
-#         # 🔥 PRIORITY: explicit command
-#         if "youtube" in command:
-#             url = f"https://www.youtube.com/results?search_query={query}"
-#             webbrowser.open(url)
-#             last_opened_app = "youtube"
-#             return f"Searching YouTube for {query}"
-
-#         if "google" in command:
-#             url = f"https://www.google.com/search?q={query}"
-#             webbrowser.open(url)
-#             last_opened_app = "google"
-#             return f"Searching Google for {query}"
-
-#         # 🔥 FALLBACK: last opened app
-#         if last_opened_app == "youtube":
-#             url = f"https://www.youtube.com/results?search_query={query}"
-#             webbrowser.open(url)
-#             return f"Searching YouTube for {query}"
-
-#         # default Google
-#         url = f"https://www.google.com/search?q={query}"
-#         webbrowser.open(url)
-#         return f"Searching Google for {query}"
-
-#     return None
-
-# def process_command(command):
-#     global awaiting_song
-#     global last_opened_app
-#     command = command.lower()
-#     # 🔥 MULTI-COMMAND SPLIT
-#     if " and " in command:
-#         parts = command.split(" and ")
-#         responses = []
-
-#         for part in parts:
-#             result = process_command(part.strip())
-#             if result:
-#                 responses.append(result)
-
-#         return ". ".join(responses)
-#     # 🔍 SEARCH HANDLING
-#     search_result = handle_search(command)
-#     if search_result:
-#         return search_result
-
-#     # 🌐 OPEN WEBSITES
-#     if "open youtube" in command:
-#         webbrowser.open("https://youtube.com")
-#         global last_opened_app
-#         last_opened_app = "youtube"
-#         return "Opening YouTube"
-
-#     if "open google" in command:
-#         webbrowser.open("https://google.com")
-
-#         # global last_opened_app
-#         last_opened_app = "google"   # ✅ ADD THIS
-
-#         return "Opening Google"
-    
-#     # 🎵 MUSIC FEATURE
-#     if "play song" in command or "play music" in command:
-#         awaiting_song = True
-#         return "Which song would you like to play?"
-
-#     # 🎵 If waiting for song name
-#     if awaiting_song:
-#         awaiting_song = False
-
-#         song = command.strip().replace("play", "").strip()
-
-#         import webbrowser
-#         query = song.replace(" ", "%20")
-
-#         url = f"https://open.spotify.com/search/{query}"
-#         webbrowser.open(url)
-
-#         return f"Playing {song} on Spotify"
-
-    
-#     if "open github" in command:
-#         webbrowser.open("https://github.com")
-#         return "Opening GitHub"
-
-#     # 🖥️ OPEN APPS (Windows)
-#     if "open chrome" in command:
-#         os.system("start chrome")
-#         return "Opening Chrome"
-
-#     if "open notepad" in command:
-#         os.system("notepad")
-#         return "Opening Notepad"
-
-#     if "open calculator" in command:
-#         os.system("calc")
-#         return "Opening Calculator"
-
-#     if "open vs code" in command or "open vscode" in command:
-#         os.system("code")
-#         return "Opening Visual Studio Code"
-
-#     # ❌ CLOSE APPS
-#     if "close chrome" in command:
-#         os.system("taskkill /f /im chrome.exe")
-#         return "Closing Chrome"
-
-#     if "close notepad" in command:
-#         os.system("taskkill /f /im notepad.exe")
-#         return "Closing Notepad"
-
-#     if "close vs code" in command:
-#         os.system("taskkill /f /im Code.exe")
-#         return "Closing VS Code"
-
-#     # ⏰ TIME
-#     if "time" in command:
-#         from datetime import datetime
-#         return f"It’s {datetime.now().strftime('%I:%M %p')}"
-    
-#     # 🔥 DYNAMIC APP OPEN
-#     if command.startswith("open "):
-#         app_name = command.replace("open ", "").strip()
-
-#         result = open_app(app_name)
-#         if result:
-#             return result
-    
-#     # fallback to AI
-#     return ask_ai(command)
-    
-
-import webbrowser
+from datetime import datetime
 import os
+import re
 import subprocess
-from services.ai_service import ask_ai
-from core.app_control import open_app
+import time
+from urllib.parse import quote_plus
+import webbrowser
+
 from dotenv import load_dotenv
+
+from core.app_control import open_app
+from services.ai_service import ask_ai
+
 load_dotenv()
 
 last_opened_app = None
 awaiting_song = False
+_spotify_api_disabled = False
 
 # ── Spotify credentials ───────────────────────────────────────────────────────
-# Get these from https://developer.spotify.com/dashboard
-# 1. Log in → Create App → any name → Redirect URI: http://localhost:8888
-# 2. Paste your Client ID and Secret below
-SPOTIFY_CLIENT_ID     = os.getenv("SPOTIFY_CLIENT_ID")
+SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 
+_ACTION_PREFIXES = (
+    "open ",
+    "close ",
+    "search ",
+    "play ",
+    "find ",
+    "google ",
+    "youtube ",
+    "what time",
+    "what's the time",
+    "whats the time",
+    "tell me the time",
+)
 
 
 def is_detailed_request(command):
@@ -210,40 +41,78 @@ def is_detailed_request(command):
     return any(word in command.lower() for word in keywords)
 
 
+def _should_split_multi_command(command: str) -> bool:
+    if " and " not in command:
+        return False
+    parts = [p.strip() for p in command.split(" and ") if p.strip()]
+    if len(parts) < 2:
+        return False
+    # Only split when every part looks like an actual command (not prose like "explain bread and butter")
+    return all(part.startswith(_ACTION_PREFIXES) or part == "time" for part in parts)
+
+
+def _clean_search_query(command: str, platform: str | None) -> str:
+    query = re.sub(r"\bsearch\b", "", command, count=1, flags=re.IGNORECASE)
+    if platform:
+        query = re.sub(rf"\b(?:on|in|for)\s+{platform}\b", "", query, flags=re.IGNORECASE)
+        query = re.sub(rf"\b{platform}\b", "", query, flags=re.IGNORECASE)
+    query = re.sub(r"^\s*for\s+", "", query, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", query).strip()
+
+
 def handle_search(command):
-    command = command.lower()
+    global last_opened_app
+    command = command.lower().strip()
 
-    if "search" in command:
-        query = command.replace("search", "").strip()
+    if not re.search(r"\bsearch\b", command):
+        return None
 
-        if "youtube" in command:
-            url = f"https://www.youtube.com/results?search_query={query}"
-            webbrowser.open(url)
-            return f"Searching YouTube for {query}"
+    platform = None
+    if re.search(r"\byoutube\b", command):
+        platform = "youtube"
+    elif re.search(r"\bgoogle\b", command):
+        platform = "google"
 
-        if "google" in command:
-            url = f"https://www.google.com/search?q={query}"
-            webbrowser.open(url)
-            return f"Searching Google for {query}"
+    query = _clean_search_query(command, platform)
+    if not query:
+        return None
 
-        if last_opened_app == "youtube":
-            url = f"https://www.youtube.com/results?search_query={query}"
-            webbrowser.open(url)
-            return f"Searching YouTube for {query}"
+    encoded = quote_plus(query)
 
-        url = f"https://www.google.com/search?q={query}"
-        webbrowser.open(url)
+    if platform == "youtube":
+        webbrowser.open(f"https://www.youtube.com/results?search_query={encoded}")
+        last_opened_app = "youtube"
+        return f"Searching YouTube for {query}"
+
+    if platform == "google":
+        webbrowser.open(f"https://www.google.com/search?q={encoded}")
+        last_opened_app = "google"
         return f"Searching Google for {query}"
 
-    return None
+    if last_opened_app == "youtube":
+        webbrowser.open(f"https://www.youtube.com/results?search_query={encoded}")
+        return f"Searching YouTube for {query}"
+
+    webbrowser.open(f"https://www.google.com/search?q={encoded}")
+    return f"Searching Google for {query}"
 
 
 def _get_track_uri(song: str) -> str | None:
     """
-    Uses Spotify's Search API (no Premium needed) to find the
-    exact track URI for a song name.
+    Uses Spotify's Search API to find the exact track URI for a song name.
     Returns e.g. "spotify:track:6rqhFgbbKwnb9MLmUQDhG6" or None on failure.
+    Note: Spotify requires an active Premium subscription on the app owner's
+    account for Web API search; if a 403 is returned we stop retrying this session.
     """
+    global _spotify_api_disabled
+
+    if _spotify_api_disabled:
+        return None
+    if not SPOTIFY_CLIENT_ID or not SPOTIFY_CLIENT_SECRET:
+        _spotify_api_disabled = True
+        print("[Spotify Search] Missing credentials; using desktop search URI fallback.")
+        return None
+
     try:
         import spotipy
         from spotipy.oauth2 import SpotifyClientCredentials
@@ -257,17 +126,18 @@ def _get_track_uri(song: str) -> str | None:
         results = sp.search(q=song, type="track", limit=1)
         tracks = results.get("tracks", {}).get("items", [])
         if tracks:
-            return tracks[0]["uri"]          # e.g. "spotify:track:XXXX"
+            return tracks[0]["uri"]
     except Exception as e:
-        print(f"[Spotify Search] {e}")
+        if "403" in str(e) or "401" in str(e):
+            _spotify_api_disabled = True
+            print(f"[Spotify Search] API unavailable ({e}); using search URI fallback for this session.")
+        else:
+            print(f"[Spotify Search] {e}")
     return None
 
 
 def _ensure_spotify_running() -> bool:
-    """
-    Launches Spotify desktop app if not already running.
-    Returns True if launched or already running.
-    """
+    """Launches Spotify desktop app if not already running."""
     spotify_paths = [
         os.path.expandvars(r"%APPDATA%\Spotify\Spotify.exe"),
         os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\Spotify.exe"),
@@ -275,8 +145,11 @@ def _ensure_spotify_running() -> bool:
     ]
     for path in spotify_paths:
         if os.path.exists(path):
-            subprocess.Popen([path])
-            return True
+            try:
+                subprocess.Popen([path])
+                return True
+            except Exception:
+                pass
     try:
         os.system("start spotify")
         return True
@@ -284,54 +157,43 @@ def _ensure_spotify_running() -> bool:
         return False
 
 
-def open_spotify_and_play(song: str) -> str:
-    """
-    Finds the exact Spotify track URI via search API, then opens
-    the installed Spotify app directly on that track.
+def _is_spotify_running() -> bool:
+    try:
+        result = subprocess.run(
+            ["tasklist", "/fi", "imagename eq Spotify.exe"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return "Spotify.exe" in result.stdout
+    except Exception:
+        return False
 
-    Flow:
-      1. Query Spotify Search API → get spotify:track:<id>
-      2. Ensure Spotify.exe is running
-      3. Open the track URI → Spotify jumps straight to the song and plays it
-      4. Fallback to spotify:search: if API lookup fails
-    """
+
+def open_spotify_and_play(song: str) -> str:
+    """Opens Spotify and plays a track URI, or falls back to Spotify search."""
     song = song.strip()
 
     if not song:
-        # Just open Spotify with no song
         _ensure_spotify_running()
         return "Opening Spotify"
 
     print(f"[Spotify] Looking up track: {song}")
-
-    #Step 1: Get the exact track URI 
     track_uri = _get_track_uri(song)
 
     if track_uri:
-        uri = track_uri                         
+        uri = track_uri
         msg = f"Playing '{song}' on Spotify"
         print(f"[Spotify] Found URI: {uri}")
     else:
-        # Fallback: open search page in app (better than nothing)
-        uri = "spotify:search:" + song.replace(" ", "%20")
-        msg = f"Searching '{song}' on Spotify (couldn't find exact match)"
-        print(f"[Spotify] Falling back to search URI")
+        uri = "spotify:search:" + quote_plus(song).replace("+", "%20")
+        msg = f"Searching '{song}' on Spotify"
+        print("[Spotify] Using search URI fallback")
 
-    # ── Step 2: Make sure Spotify is open ────────────────────
-    # Check if already running first to avoid double-launch
-    import subprocess
-    result = subprocess.run(
-        ["tasklist", "/fi", "imagename eq Spotify.exe"],
-        capture_output=True, text=True
-    )
-    already_running = "Spotify.exe" in result.stdout
-
-    if not already_running:
+    if not _is_spotify_running():
         _ensure_spotify_running()
-        import time
-        time.sleep(2.5)   # wait for Spotify to finish starting
+        time.sleep(2.0)
 
-    # ── Step 3: Fire the URI — Spotify opens directly on the track ──
     try:
         webbrowser.open(uri)
         return msg
@@ -339,19 +201,44 @@ def open_spotify_and_play(song: str) -> str:
         return f"Spotify opened but couldn't play '{song}'. Error: {e}"
 
 
+def _is_explicit_command(command: str) -> bool:
+    is_time_cmd = bool(
+        re.search(r"\btime\b", command)
+        and ("what" in command or "tell" in command or "current" in command or command == "time")
+    )
+    return (
+        command.startswith(_ACTION_PREFIXES)
+        or is_time_cmd
+        or command in ("cancel", "stop", "never mind", "nevermind")
+    )
+
+
 def process_command(command):
     global awaiting_song, last_opened_app
-    command = command.lower()
+    command = command.strip().lower()
+    if not command:
+        return "I didn't catch that. Please try again."
 
     # ── MULTI-COMMAND SPLIT ──────────────────────────────────
-    if " and " in command:
-        parts = command.split(" and ")
+    if _should_split_multi_command(command):
+        parts = [p.strip() for p in command.split(" and ") if p.strip()]
         responses = []
         for part in parts:
-            result = process_command(part.strip())
+            result = process_command(part)
             if result:
                 responses.append(result)
         return ". ".join(responses)
+
+    # ── PENDING SONG PROMPT ──────────────────────────────────
+    if awaiting_song:
+        if command in ("cancel", "stop", "never mind", "nevermind", "no"):
+            awaiting_song = False
+            return "Okay, cancelled song request."
+        if not _is_explicit_command(command):
+            awaiting_song = False
+            return open_spotify_and_play(command)
+        # User issued a real command instead of a song name — clear state and proceed
+        awaiting_song = False
 
     # ── SEARCH ───────────────────────────────────────────────
     search_result = handle_search(command)
@@ -378,22 +265,17 @@ def process_command(command):
         awaiting_song = True
         return "Which song would you like to play?"
 
-    if command.startswith("play ") and not awaiting_song:
+    if command.startswith("play "):
         song = command.replace("play ", "", 1).strip()
         if song:
             return open_spotify_and_play(song)
-
-    if awaiting_song:
-        awaiting_song = False
-        song = command.strip()
-        return open_spotify_and_play(song)
 
     # ── OPEN / CLOSE SPOTIFY ─────────────────────────────────
     if "open spotify" in command:
         return open_spotify_and_play("")
 
     if "close spotify" in command:
-        os.system("taskkill /f /im Spotify.exe")
+        subprocess.run(["taskkill", "/f", "/im", "Spotify.exe"], capture_output=True)
         return "Closing Spotify"
 
     # ── OPEN APPS ────────────────────────────────────────────
@@ -402,38 +284,39 @@ def process_command(command):
         return "Opening Chrome"
 
     if "open notepad" in command:
-        os.system("notepad")
+        subprocess.Popen(["notepad.exe"])
         return "Opening Notepad"
 
     if "open calculator" in command:
-        os.system("calc")
+        subprocess.Popen(["calc.exe"])
         return "Opening Calculator"
 
     if "open vs code" in command or "open vscode" in command:
-        os.system("code")
+        subprocess.Popen("code", shell=True)
         return "Opening Visual Studio Code"
 
     # ── CLOSE APPS ───────────────────────────────────────────
     if "close chrome" in command:
-        os.system("taskkill /f /im chrome.exe")
+        subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
         return "Closing Chrome"
 
     if "close notepad" in command:
-        os.system("taskkill /f /im notepad.exe")
+        subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
         return "Closing Notepad"
 
-    if "close vs code" in command:
-        os.system("taskkill /f /im Code.exe")
+    if "close vs code" in command or "close vscode" in command:
+        subprocess.run(["taskkill", "/f", "/im", "Code.exe"], capture_output=True)
         return "Closing VS Code"
 
     # ── TIME ─────────────────────────────────────────────────
-    if "time" in command:
-        from datetime import datetime
+    if re.search(r"\btime\b", command) and (
+        "what" in command or "tell" in command or "current" in command or command == "time"
+    ):
         return f"It's {datetime.now().strftime('%I:%M %p')}"
 
     # ── DYNAMIC APP OPEN ─────────────────────────────────────
     if command.startswith("open "):
-        app_name = command.replace("open ", "").strip()
+        app_name = command.replace("open ", "", 1).strip()
         result = open_app(app_name)
         if result:
             return result

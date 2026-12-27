@@ -1,3 +1,4 @@
+import html
 import sys
 import math
 import re
@@ -75,21 +76,35 @@ class AIWorker(QThread):
         self.finished.emit(result)
 
 
+class GreetingWorker(QThread):
+    finished = pyqtSignal(str)
+
+    def run(self):
+        try:
+            from services.greeting_service import generate_intro
+            intro = generate_intro()
+        except Exception:
+            intro = "AURA-X neural interface online. How may I assist?"
+        self.finished.emit(intro)
+
+
 class SentenceSpeaker(QThread):
     """
     Speaks a single sentence in a background thread.
     Emits `done` when TTS finishes so the next sentence can begin.
+    Uses a threading.Event for safe cooperative cancellation.
     """
     done = pyqtSignal()
 
-    def __init__(self, sentence: str):
+    def __init__(self, sentence: str, stop_event: threading.Event | None = None):
         super().__init__()
         self.sentence = sentence
+        self.stop_event = stop_event or threading.Event()
 
     def run(self):
         try:
             from services.text_to_speech import speak
-            speak(self.sentence)
+            speak(self.sentence, stop_event=self.stop_event)
         except Exception as e:
             print(f"[TTS] {e}")
         finally:
@@ -276,12 +291,13 @@ class ChatDisplay(QTextEdit):
         self.document().setDocumentMargin(4)
 
     def append_user(self, text):
+        safe_text = html.escape(text).replace("\n", "<br/>")
         self.moveCursor(QTextCursor.MoveOperation.End)
         self.insertHtml(
             f"<div style='margin:6px 0;'>"
             f"<span style='color:#60a5fa;font-family:Courier New;font-weight:700;"
             f"font-size:11px;letter-spacing:2px;'>YOU ▸</span>"
-            f"<span style='color:#cbd5e1;font-family:Courier New;font-size:13px;'> {text}</span>"
+            f"<span style='color:#cbd5e1;font-family:Courier New;font-size:13px;'> {safe_text}</span>"
             f"</div><br/>"
         )
         self._scroll()
@@ -297,11 +313,12 @@ class ChatDisplay(QTextEdit):
         self._scroll()
 
     def append_system(self, text):
+        safe_text = html.escape(text).replace("\n", "<br/>")
         self.moveCursor(QTextCursor.MoveOperation.End)
         self.insertHtml(
             f"<div style='margin:4px 0;'>"
             f"<span style='color:#475569;font-family:Courier New;font-size:11px;"
-            f"font-style:italic;'>◆ {text}</span>"
+            f"font-style:italic;'>◆ {safe_text}</span>"
             f"</div><br/>"
         )
         self._scroll()
@@ -497,13 +514,16 @@ class StreamingResponseEngine:
         self._set_state  = on_state_change   # callable(state_str)
         self._on_done    = on_all_done        # callable() — fires when all done
 
-        self._sent_idx   = 0      # which sentence we're on
-        self._char_idx   = 0      # which char within current sentence
-        self._cur_sent   = ""
+        self._sent_idx = 0
+        self._char_idx = 0
+        self._cur_sent = ""
         self._type_timer = None
-        self._tts_done   = False
-        self._type_done  = False
-        self._speaker    = None
+        self._tts_done = False
+        self._type_done = False
+        self._stopped = False
+        self._stop_event = threading.Event()
+        self._speaker = None
+        self._retired_speakers: list[SentenceSpeaker] = []
 
         # Insert AURA-X label once for the whole response
         self.chat.append_aura_label()
@@ -511,27 +531,33 @@ class StreamingResponseEngine:
     def start(self):
         self._next_sentence()
 
+    def _retire_speaker(self, speaker: SentenceSpeaker):
+        if speaker in self._retired_speakers:
+            self._retired_speakers.remove(speaker)
+
     def _next_sentence(self):
-        if getattr(self, "_stopped", False):
+        if self._stopped:
             return
         if self._sent_idx >= len(self.sentences):
             # All done
             self.chat.moveCursor(QTextCursor.MoveOperation.End)
             self.chat.insertHtml("<br/>")
             self._set_state("idle")
-            self._on_done()
+            self._on_done(self)
             return
 
-        self._cur_sent  = self.sentences[self._sent_idx]
-        self._char_idx  = 0
-        self._tts_done  = False
+        self._cur_sent = self.sentences[self._sent_idx]
+        self._char_idx = 0
+        self._tts_done = False
         self._type_done = False
         self._sent_idx += 1
 
         # ── Start TTS for this sentence ──────────────────────
-        self._speaker = SentenceSpeaker(self._cur_sent)
-        self._speaker.done.connect(self._on_tts_done)
-        self._speaker.start()
+        speaker = SentenceSpeaker(self._cur_sent, stop_event=self._stop_event)
+        self._speaker = speaker
+        speaker.done.connect(lambda s=speaker: self._on_tts_done(s))
+        speaker.finished.connect(lambda s=speaker: self._retire_speaker(s))
+        speaker.start()
 
         # ── Start typing for this sentence ───────────────────
         self._type_timer = QTimer()
@@ -539,6 +565,8 @@ class StreamingResponseEngine:
         self._type_timer.start(self.CHAR_INTERVAL_MS)
 
     def _type_tick(self):
+        if self._stopped:
+            return
         if self._char_idx < len(self._cur_sent):
             ch = self._cur_sent[self._char_idx]
             self._char_idx += 1
@@ -548,34 +576,46 @@ class StreamingResponseEngine:
                 self.chat.verticalScrollBar().maximum())
         else:
             # Typing finished for this sentence
-            self._type_timer.stop()
-            self._type_timer = None
+            if self._type_timer:
+                self._type_timer.stop()
+                self._type_timer = None
             # Add a space between sentences in the chat
             self.chat.moveCursor(QTextCursor.MoveOperation.End)
             self.chat.insertPlainText(" ")
             self._type_done = True
             self._check_advance()
 
-    def _on_tts_done(self):
+    def _on_tts_done(self, speaker: SentenceSpeaker):
+        if self._stopped or speaker is not self._speaker:
+            return
         self._tts_done = True
         self._check_advance()
 
     def _check_advance(self):
         """Move to the next sentence only when BOTH typing and TTS are done."""
-        if getattr(self, "_stopped", False):
+        if self._stopped:
             return
         if self._tts_done and self._type_done:
             # Small gap between sentences (feels natural)
             QTimer.singleShot(120, self._next_sentence)
 
     def stop(self):
-        """Cancel everything immediately."""
-        self._stopped = True          # guard so pending QTimer callbacks no-op
+        """Cooperatively cancel typing + TTS without force-killing threads."""
+        self._stopped = True
+        self._stop_event.set()
         if self._type_timer:
             self._type_timer.stop()
             self._type_timer = None
         if self._speaker and self._speaker.isRunning():
-            self._speaker.terminate()
+            self._retired_speakers.append(self._speaker)
+        self._speaker = None
+
+    def wait_for_speakers(self, timeout_ms: int = 1500):
+        for s in list(self._retired_speakers):
+            if s.isRunning():
+                s.wait(timeout_ms)
+        if self._speaker and self._speaker.isRunning():
+            self._speaker.wait(timeout_ms)
 
 
 # ─────────────────────────────────────────────
@@ -589,10 +629,19 @@ class AuraApp(QWidget):
         self.setMinimumSize(1100, 680)
         self.setStyleSheet("background-color: #060c1a;")
 
-        self.is_listening  = False
-        self.is_speaking   = False
-        self._msg_count    = 0
+        self.is_listening = False
+        self.is_speaking = False
+        self._msg_count = 0
         self._stream_engine: StreamingResponseEngine | None = None
+        self._retired_engines: list[StreamingResponseEngine] = []
+        self._greeting_worker: GreetingWorker | None = None
+        self._voice_worker: VoiceWorker | None = None
+        self._ai_worker: AIWorker | None = None
+        self._shutting_down = False
+
+        self._listen_timer = QTimer(self)
+        self._listen_timer.setSingleShot(True)
+        self._listen_timer.timeout.connect(self._handle_voice)
 
         self._build_ui()
         self._start_clock()
@@ -618,7 +667,7 @@ class AuraApp(QWidget):
         lay.setContentsMargins(16, 20, 16, 20)
         lay.setSpacing(14)
 
-        logo = QLabel("AURA&#8209;X")
+        logo = QLabel("AURA\u2011X")
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo.setStyleSheet("""
             color: #22d3ee; font-family: 'Courier New', monospace;
@@ -829,14 +878,17 @@ class AuraApp(QWidget):
     # ─── GREETING ──────────────────────────────────────────
 
     def _send_greeting(self):
-        try:
-            from services.greeting_service import generate_intro
-            intro = generate_intro()
-        except Exception:
-            intro = "AURA-X neural interface online. How may I assist?"
         self._chat.append_system("System initialized. Secure connection established.")
-        self._stream_response(intro)
-        QTimer.singleShot(3000, self._handle_voice)
+        self._greeting_worker = GreetingWorker()
+        self._greeting_worker.finished.connect(self._on_greeting_ready)
+        self._greeting_worker.start()
+
+    def _on_greeting_ready(self, intro: str):
+        if self._shutting_down:
+            return
+        # Only speak greeting if the user hasn't already started interacting
+        if self._msg_count == 0 and not self.is_listening and not self.is_speaking:
+            self._stream_response(intro)
 
     # ─── TEXT SEND ─────────────────────────────────────────
 
@@ -844,6 +896,14 @@ class AuraApp(QWidget):
         text = self._input.text().strip()
         if not text:
             return
+        if self._ai_worker and self._ai_worker.isRunning():
+            self._chat.append_system("Still processing the previous request...")
+            return
+
+        self._listen_timer.stop()
+        if self.is_speaking:
+            self._stop_response(silent=True)
+
         self._input.clear()
         self._chat.append_user(text)
         self._msg_count += 1
@@ -857,8 +917,11 @@ class AuraApp(QWidget):
     # ─── VOICE ─────────────────────────────────────────────
 
     def _handle_voice(self):
-        if self.is_listening or self.is_speaking:
+        if self._shutting_down or self.is_listening or self.is_speaking:
             return
+        if self._ai_worker and self._ai_worker.isRunning():
+            return
+        self._listen_timer.stop()
         self.is_listening = True
         self._set_state("listening")
         self._voice_worker = VoiceWorker()
@@ -867,6 +930,8 @@ class AuraApp(QWidget):
 
     def _on_voice_input(self, command):
         self.is_listening = False
+        if self._shutting_down:
+            return
         if not command:
             self._set_state("idle")
             self._chat.append_system("No voice input detected.")
@@ -877,7 +942,7 @@ class AuraApp(QWidget):
         self._card_msgs.set_value(str(self._msg_count))
 
         if any(x in command for x in ["shutdown aura", "exit aura", "close yourself", "quit aura"]):
-            self._stream_response("Shutting down. Goodbye.")
+            self._stream_response("Shutting down. Goodbye.", auto_listen=False)
             QTimer.singleShot(2500, self.close)
             return
 
@@ -889,61 +954,88 @@ class AuraApp(QWidget):
     # ─── RESPONSE ──────────────────────────────────────────
 
     def _handle_response(self, response: str):
-        self.is_speaking = True
+        if self._shutting_down:
+            return
         self._stream_response(response)
 
-    def _stream_response(self, response: str):
+    def _stream_response(self, response: str, auto_listen: bool = True):
         """
         Core method — kicks off the StreamingResponseEngine which
         types and speaks each sentence simultaneously.
         """
-        # Cancel any in-progress stream
+        self._listen_timer.stop()
         if self._stream_engine:
             self._stream_engine.stop()
+            self._retired_engines.append(self._stream_engine)
             self._stream_engine = None
 
+        self.is_speaking = True
         self._set_state("speaking")
 
         self._stream_engine = StreamingResponseEngine(
             response=response,
             chat=self._chat,
             on_state_change=self._set_state,
-            on_all_done=self._on_stream_done,
+            on_all_done=lambda eng, al=auto_listen: self._on_stream_done(eng, al),
         )
         self._stream_engine.start()
 
-    def _on_stream_done(self):
+    def _on_stream_done(self, engine: StreamingResponseEngine, auto_listen: bool = True):
         """Called by StreamingResponseEngine when all sentences are done."""
+        if engine is not self._stream_engine or self._shutting_down:
+            return
         self.is_speaking = False
         self._stream_engine = None
         self._set_state("idle")
-        # Resume listening after a short pause
-        QTimer.singleShot(800, self._handle_voice)
+        if auto_listen:
+            self._listen_timer.start(800)
 
-    def _stop_response(self):
-        """Immediately halt typing + TTS, append a stopped marker, go idle."""
+    def _stop_response(self, silent: bool = False):
+        """Cooperatively halt typing + TTS, append a stopped marker, go idle."""
+        self._listen_timer.stop()
         if self._stream_engine:
             self._stream_engine.stop()
+            self._retired_engines.append(self._stream_engine)
             self._stream_engine = None
         self.is_speaking = False
-        # Small visual marker so the user sees where it was cut
-        self._chat.moveCursor(QTextCursor.MoveOperation.End)
-        self._chat.insertHtml(
-            "<span style='color:#475569;font-family:Courier New;"
-            "font-size:10px;'> ◼ stopped</span><br/>"
-        )
+        if not silent:
+            self._chat.moveCursor(QTextCursor.MoveOperation.End)
+            self._chat.insertHtml(
+                "<span style='color:#475569;font-family:Courier New;"
+                "font-size:10px;'> ◼ stopped</span><br/>"
+            )
         self._set_state("idle")
 
     # ─── CLEAR CHAT ────────────────────────────────────────
 
     def _clear_chat(self):
+        self._listen_timer.stop()
         if self._stream_engine:
             self._stream_engine.stop()
+            self._retired_engines.append(self._stream_engine)
             self._stream_engine = None
+        self.is_speaking = False
         self._chat.clear()
         self._msg_count = 0
         self._card_msgs.set_value("0")
         self._chat.append_system("Chat cleared.")
+        if not self.is_listening and not (self._ai_worker and self._ai_worker.isRunning()):
+            self._set_state("idle")
+
+    # ─── SHUTDOWN ──────────────────────────────────────────
+
+    def closeEvent(self, event):
+        self._shutting_down = True
+        self._listen_timer.stop()
+        if self._stream_engine:
+            self._stream_engine.stop()
+            self._stream_engine.wait_for_speakers(1500)
+        for eng in self._retired_engines:
+            eng.wait_for_speakers(500)
+        for worker in (self._greeting_worker, self._ai_worker, self._voice_worker):
+            if worker and worker.isRunning():
+                worker.wait(1000)
+        event.accept()
 
     # ─── CLOCK ─────────────────────────────────────────────
 

@@ -1,8 +1,10 @@
 # ── Secrets — NEVER commit these ──────────────────
 .env
 .env.*
+.cache
 config.py
 secrets.py
+memory.json
 
 # ── Python ────────────────────────────────────────
 __pycache__/
