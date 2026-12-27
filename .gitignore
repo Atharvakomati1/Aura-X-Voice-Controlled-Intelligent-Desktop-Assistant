@@ -1,6 +1,7 @@
 # ── Secrets — NEVER commit these ──────────────────
 .env
 .env.*
+!.env.example
 .cache
 config.py
 secrets.py
